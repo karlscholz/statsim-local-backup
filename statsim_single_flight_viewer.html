@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>StatSim Single Flight Viewer</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  <style>
+    :root { --border:#dee2e6; --muted:#6c757d; --soft:#f8f9fa; --shadow:0 0.5rem 1rem rgba(0,0,0,.08); }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; color:#212529; background:#fff; }
+    .container { max-width: 1120px; margin: 0 auto; padding: 18px 14px 36px; }
+    h1 { font-size: 1.85rem; font-weight: 500; margin: 0 0 10px; }
+    h4 { font-size: 1.25rem; font-weight: 500; margin: 0 0 8px; }
+    .hint { color: var(--muted); margin: 0 0 14px; }
+    .dropzone { border: 2px dashed #adb5bd; background: var(--soft); border-radius: 14px; padding: 16px; margin: 12px 0 16px; display:flex; gap:14px; align-items:center; justify-content:space-between; flex-wrap:wrap; }
+    .dropzone.dragover { border-color:#0d6efd; background:#eef5ff; }
+    input[type=file] { max-width: 100%; }
+    #map { height: 420px; width: 100%; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; margin: 8px 0 20px; }
+    .leaflet-control-home { width:26px; height:26px; line-height:26px; display:block; text-align:center; text-decoration:none; font-size:17px; font-weight:700; color:#111 !important; background:#fff !important; }
+    .leaflet-control-home:hover { background:#f1f3f5 !important; color:#111 !important; }
+    .statsim-track-fixed-black { stroke:#000 !important; filter:none !important; color-scheme:light !important; forced-color-adjust:none !important; }
+    #map { color-scheme: light; }
+    #map svg path.statsim-track-fixed-black { stroke:#000000 !important; stroke-opacity:1 !important; filter:none !important; forced-color-adjust:none !important; -webkit-filter:none !important; }
+    #map svg path.statsim-track-hitbox { stroke:rgba(0,0,0,0) !important; stroke-opacity:0 !important; filter:none !important; forced-color-adjust:none !important; -webkit-filter:none !important; }
+    .grid { display:grid; grid-template-columns: 7fr 5fr; gap: 24px; margin-top: 10px; }
+    table { width:100%; border-collapse: collapse; margin-bottom: 18px; }
+    th, td { padding: .48rem .5rem; border-bottom: 1px solid var(--border); text-align:left; vertical-align:top; }
+    th { width: 30%; font-weight: 700; }
+    .chart-card { margin-top: 16px; padding: 8px 0 0; min-height: 350px; }
+    #profilePlot { height: 330px; width: 100%; }
+    .table-wrap { max-height: 520px; overflow:auto; border:1px solid var(--border); border-radius: 6px; }
+    .table-wrap table { margin:0; font-size:.93rem; }
+    .table-wrap thead th { position: sticky; top:0; background:#fff; z-index:1; }
+    .table-wrap tbody tr:nth-child(odd) td { background: #f1f3f5; }
+    .badge { display:inline-block; padding:.22rem .45rem; border-radius:999px; background:#e9ecef; color:#495057; font-size:.85rem; }
+    .error { color:#842029; background:#f8d7da; border:1px solid #f5c2c7; padding:10px 12px; border-radius:8px; margin:12px 0; white-space:pre-wrap; }
+    .status { color:#495057; margin: 8px 0 0; }
+    .mini-note { color:var(--muted); font-size:.92rem; margin-top:6px; }
+    @media (max-width: 800px) { .grid { grid-template-columns: 1fr; gap: 4px; } #map { height: 360px; } }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1 id="pageTitle">StatSim single-flight viewer</h1>
+    <p class="hint">Drag one StatSim JSON here. The file is read locally; map tiles and libraries load from the internet.</p>
+
+    <div id="dropzone" class="dropzone">
+      <div>
+        <strong>Drop one flight JSON</strong><br />
+        <span class="hint">If you drop several files, only the first JSON is shown here. Use the bulk analyzer for statistics.</span>
+      </div>
+      <input id="fileInput" type="file" accept=".json,application/json" multiple />
+    </div>
+    <div id="status" class="status">No flight loaded yet.</div>
+    <div id="error" class="error" style="display:none"></div>
+
+    <div id="map"></div>
+
+    <div class="grid">
+      <div>
+        <h4>Flight info</h4>
+        <table><tbody>
+          <tr><th>Callsign</th><td id="callsign">—</td></tr>
+          <tr><th>Flight time</th><td id="flightTime">—</td></tr>
+          <tr><th>Altitude</th><td id="altitude">—</td></tr>
+          <tr><th>Route</th><td id="route">—</td></tr>
+          <tr><th>Aircraft</th><td id="aircraft">—</td></tr>
+          <tr><th>Source file</th><td id="sourceFile">—</td></tr>
+        </tbody></table>
+      </div>
+      <div>
+        <h4>Departure</h4>
+        <table><tbody>
+          <tr><th>Time</th><td id="depTime">—</td></tr>
+          <tr><th>Airport</th><td id="depAirport">—</td></tr>
+        </tbody></table>
+        <h4>Arrival</h4>
+        <table><tbody>
+          <tr><th>Time</th><td id="arrTime">—</td></tr>
+          <tr><th>Airport</th><td id="arrAirport">—</td></tr>
+        </tbody></table>
+      </div>
+    </div>
+
+    <div class="chart-card">
+      <div id="profilePlot"></div>
+      <div class="mini-note">Drag across the plot to zoom. Use the reset/home button in the Plotly toolbar to return to the full profile. Hover either the map track or the chart to sync the other view.</div>
+    </div>
+
+    <h4 style="margin-top:18px">Position samples <span id="sampleCount" class="badge">0</span></h4>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Time</th><th>Latitude</th><th>Longitude</th><th>Altitude</th><th>Speed</th><th>Heading</th></tr></thead>
+        <tbody id="positionRows"><tr><td colspan="6">Drop a JSON file to show position data.</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+<script>
+const POSITION_ARRAY_KEYS = ['positions','positionReports','position_reports','track','tracks','points','path','routePoints','route_points','samples','replay','flightPositions','dataPoints'];
+const LAT_KEYS = ['latitude','lat','Latitude','Lat'];
+const LON_KEYS = ['longitude','lon','lng','Longitude','Lon','Lng'];
+const ALT_KEYS = ['altitude','alt','altitudeFt','altitudeFeet','altitude_feet','Altitude'];
+const SPD_KEYS = ['speed','groundSpeed','groundspeed','groundSpeedKts','gs','Speed'];
+const HDG_KEYS = ['heading','hdg','trueHeading','track','Heading'];
+const TIME_KEYS = ['time','timestamp','date','createdAt','created_at','logTime','recordedAt','seenAt','Time'];
+
+function normKey(k) { return String(k).toLowerCase().replace(/[^a-z0-9]/g, ''); }
+function esc(v) { return String(v ?? '—').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])); }
+function isObj(v) { return v && typeof v === 'object' && !Array.isArray(v); }
+function asText(v) { if (v == null || v === '') return ''; if (typeof v === 'object') return formatObjectValue(v); return String(v); }
+function parseNum(v) { if (v == null || v === '') return null; if (typeof v === 'number' && Number.isFinite(v)) return v; const m = String(v).replace(',', '.').match(/-?\d+(?:\.\d+)?/); return m ? Number(m[0]) : null; }
+function getByKeys(obj, keys) { if (!isObj(obj)) return undefined; const wanted = new Set(keys.map(normKey)); for (const [k,v] of Object.entries(obj)) if (wanted.has(normKey(k)) && v !== null && v !== '') return v; return undefined; }
+function getNumByKeys(obj, keys) { return parseNum(getByKeys(obj, keys)); }
+function looksLikePositionArray(arr) { if (!Array.isArray(arr) || arr.length < 2) return false; let hits = 0; for (const item of arr.slice(0, 20)) if (isObj(item) && getNumByKeys(item, LAT_KEYS) != null && getNumByKeys(item, LON_KEYS) != null) hits++; return hits >= 2; }
+function findField(root, keys, maxDepth = 6) {
+  const wanted = new Set(keys.map(normKey));
+  function rec(v, depth) {
+    if (depth < 0 || v == null) return undefined;
+    if (Array.isArray(v)) { if (looksLikePositionArray(v)) return undefined; for (const item of v) { const r = rec(item, depth - 1); if (r !== undefined) return r; } return undefined; }
+    if (typeof v !== 'object') return undefined;
+    for (const [k,val] of Object.entries(v)) if (wanted.has(normKey(k)) && val !== null && val !== '') return val;
+    for (const val of Object.values(v)) { const r = rec(val, depth - 1); if (r !== undefined) return r; }
+    return undefined;
+  }
+  return rec(root, maxDepth);
+}
+function findBestPositionArray(root) {
+  let best = [];
+  function rec(v, depth) {
+    if (depth < 0 || v == null) return;
+    if (Array.isArray(v)) { if (looksLikePositionArray(v) && v.length > best.length) best = v; for (const item of v) rec(item, depth - 1); }
+    else if (typeof v === 'object') for (const [k,val] of Object.entries(v)) { if (Array.isArray(val) && POSITION_ARRAY_KEYS.map(normKey).includes(normKey(k)) && looksLikePositionArray(val) && val.length > best.length) best = val; rec(val, depth - 1); }
+  }
+  rec(root, 10);
+  return best;
+}
+function parseDateValue(v) {
+  if (v == null || v === '') return null;
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v;
+  if (typeof v === 'number') { const ms = v > 1e12 ? v : v > 1e9 ? v * 1000 : null; if (!ms) return null; const d = new Date(ms); return Number.isNaN(d.getTime()) ? null : d; }
+  let s = String(v).trim(); if (!s) return null;
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(s)) s = s.replace(' ', 'T') + 'Z';
+  else if (/^\d{4}-\d{2}-\d{2}T/.test(s) && !/[zZ]|[+-]\d{2}:?\d{2}$/.test(s)) s += 'Z';
+  const d = new Date(s); return Number.isNaN(d.getTime()) ? null : d;
+}
+function pad(n) { return String(n).padStart(2, '0'); }
+function formatDateTime(d) { return d ? `${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}` : '—'; }
+function formatTimeLabel(d) { return d ? `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}` : ''; }
+function durationText(ms) { if (!ms || !Number.isFinite(ms) || ms < 0) return '—'; const total = Math.round(ms / 60000); const h = Math.floor(total / 60); const m = total % 60; return h ? `${h}h ${m}m` : `${m}m`; }
+function formatObjectValue(obj) { if (!isObj(obj)) return asText(obj); const name = getByKeys(obj, ['name','airportName','fullName']); const icao = getByKeys(obj, ['icao','icaoCode','ident','airportIcao','airportICAO']); const iata = getByKeys(obj, ['iata','iataCode']); if (name && icao) return `${name} (${icao})`; if (name && iata) return `${name} (${iata})`; if (icao) return String(icao); if (name) return String(name); return JSON.stringify(obj); }
+function formatAirport(v) { const t = asText(v); return t || '—'; }
+function airportIcao(v) { const t = formatAirport(v); const m = t.match(/\b[A-Z]{4}\b/); return m ? m[0] : (t === '—' ? '' : t); }
+function simplifyAircraft(v) { const t = asText(v).trim(); if (!t) return 'Unknown'; return t.split('/')[0].trim() || t; }
+function filenameFlightId(name) { let m = name.match(/_statsim_([^_.]+)\.json$/i); if (m) return m[1]; m = name.match(/^statsim_([^_]+)_/i); return m ? m[1] : ''; }
+function flightLevelLabel(feet) { if (!Number.isFinite(feet)) return '—'; return 'FL' + String(Math.round(feet / 100)).padStart(3, '0'); }
+
+function extractPositions(raw) {
+  const arr = findBestPositionArray(raw);
+  return arr.map(p => ({
+    time: parseDateValue(getByKeys(p, TIME_KEYS)),
+    latitude: getNumByKeys(p, LAT_KEYS),
+    longitude: getNumByKeys(p, LON_KEYS),
+    altitude: getNumByKeys(p, ALT_KEYS),
+    speed: getNumByKeys(p, SPD_KEYS),
+    heading: getNumByKeys(p, HDG_KEYS),
+  })).filter(p => Number.isFinite(p.latitude) && Number.isFinite(p.longitude));
+}
+function extractFlight(raw, fileName) {
+  const positions = extractPositions(raw);
+  const times = positions.map(p => p.time).filter(Boolean);
+  const firstTime = times[0] || null, lastTime = times[times.length - 1] || null;
+  const depTime = parseDateValue(findField(raw, ['departureTime','departure_time','takeoffTime','takeoff_time','startTime','startedAt','started_at','logonTime','firstSeen'], 5)) || firstTime;
+  const arrTime = parseDateValue(findField(raw, ['arrivalTime','arrival_time','landingTime','landing_time','endTime','endedAt','ended_at','lastSeen'], 5)) || lastTime;
+  const durationMs = depTime && arrTime ? arrTime - depTime : (firstTime && lastTime ? lastTime - firstTime : null);
+  const depAirport = findField(raw, ['departureAirport','departure','departureIcao','departureICAO','dep','origin','from'], 5);
+  const arrAirport = findField(raw, ['arrivalAirport','arrival','arrivalIcao','arrivalICAO','arr','destination','to'], 5);
+  const callsign = asText(findField(raw, ['callsign','callSign','cidCallsign'], 5)) || 'Unknown callsign';
+  const route = asText(findField(raw, ['route','plannedRoute','flightPlanRoute','flight_plan_route'], 7)) || '—';
+  const aircraft = asText(findField(raw, ['aircraft','aircraftType','aircraft_type','aircraftIcao','aircraftICAO','aircraftShort','aircraft_faa'], 6)) || '—';
+  const id = asText(findField(raw, ['id','flightId','flight_id','statsimId','statsim_id','logId','sessionId'], 3)) || filenameFlightId(fileName) || 'unknown';
+  const maxAlt = positions.reduce((m,p) => Number.isFinite(p.altitude) ? Math.max(m, p.altitude) : m, 0);
+  const plannedAlt = parseNum(findField(raw, ['altitude','requestedAltitude','plannedAltitude','cruiseAltitude','flightLevel'], 3));
+  const depIcao = airportIcao(depAirport) || 'FROM';
+  const arrIcao = airportIcao(arrAirport) || 'TO';
+  return { raw, fileName, id, callsign, route, aircraft, aircraftSimple: simplifyAircraft(aircraft), depAirport: formatAirport(depAirport), arrAirport: formatAirport(arrAirport), depIcao, arrIcao, depTime, arrTime, durationMs, positions, maxAlt, plannedAlt, title: `${callsign} ${depIcao}-${arrIcao}` };
+}
+
+let map, visibleTrackLayer, hoverTrackLayer, hoverMarker, mapHomeBounds = null;
+let currentFlight = null, chartOriginalIndices = [], chartX = [];
+const profileDiv = document.getElementById('profilePlot');
+
+function initMap() {
+  map = L.map('map', { zoomControl:true }).setView([50, 10], 4);
+  L.tileLayer('https://tile.openstreetmap.de/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+  addMapHomeControl();
+}
+function addMapHomeControl() {
+  const HomeControl = L.Control.extend({
+    options: { position: 'topleft' },
+    onAdd: function() {
+      const box = L.DomUtil.create('div', 'leaflet-bar leaflet-control');
+      const link = L.DomUtil.create('a', 'leaflet-control-home', box);
+      link.href = '#';
+      link.title = 'Reset map view';
+      link.setAttribute('aria-label', 'Reset map view');
+      link.innerHTML = '⌂';
+      L.DomEvent.disableClickPropagation(box);
+      L.DomEvent.on(link, 'click', e => { L.DomEvent.preventDefault(e); resetMapView(); });
+      return box;
+    }
+  });
+  map.addControl(new HomeControl());
+}
+function resetMapView() {
+  if (mapHomeBounds && mapHomeBounds.isValid && mapHomeBounds.isValid()) map.fitBounds(mapHomeBounds, { padding:[28,28] });
+  else map.setView([50, 10], 4);
+}
+function protectTrackFromDarkMode(layer) {
+  const el = layer && layer.getElement && layer.getElement();
+  if (!el) return;
+  el.setAttribute('data-darkreader-ignore', '');
+  el.style.stroke = '#000';
+  el.style.filter = 'none';
+}
+function showError(msg) { const el = document.getElementById('error'); el.textContent = msg; el.style.display = msg ? 'block' : 'none'; }
+function setText(id, value) { document.getElementById(id).textContent = value || '—'; }
+function makePointTooltip(p) {
+  return `<strong>${esc(formatDateTime(p.time))}</strong><br>Altitude: ${Number.isFinite(p.altitude) ? Math.round(p.altitude).toLocaleString() + ' ft' : '—'}<br>Speed: ${Number.isFinite(p.speed) ? Math.round(p.speed) + ' kts' : '—'}<br>Heading: ${Number.isFinite(p.heading) ? Math.round(p.heading) + '°' : '—'}`;
+}
+
+function renderFlight(f) {
+  currentFlight = f;
+  showError('');
+  document.getElementById('pageTitle').textContent = f.title;
+  document.title = `${f.title} - StatSim viewer`;
+  setText('callsign', f.callsign);
+  setText('flightTime', durationText(f.durationMs));
+  setText('altitude', f.plannedAlt ? Math.round(f.plannedAlt).toString() : (f.maxAlt ? `${Math.round(f.maxAlt)} ft max` : '—'));
+  setText('route', f.route);
+  setText('aircraft', f.aircraft);
+  setText('sourceFile', f.fileName);
+  setText('depTime', formatDateTime(f.depTime));
+  setText('depAirport', f.depAirport);
+  setText('arrTime', formatDateTime(f.arrTime));
+  setText('arrAirport', f.arrAirport);
+  document.getElementById('sampleCount').textContent = f.positions.length.toLocaleString();
+  document.getElementById('status').innerHTML = `Loaded <strong>${esc(f.fileName)}</strong> with ${f.positions.length.toLocaleString()} position sample(s).`;
+
+  if (visibleTrackLayer) map.removeLayer(visibleTrackLayer);
+  if (hoverTrackLayer) map.removeLayer(hoverTrackLayer);
+  clearMapHighlight();
+
+  const latlngs = f.positions.map(p => [p.latitude, p.longitude]);
+  if (latlngs.length) {
+    visibleTrackLayer = L.polyline(latlngs, { color: '#000000', weight: 2.7, opacity: 0.98, interactive:false, className:'statsim-track-fixed-black' }).addTo(map);
+    hoverTrackLayer = L.polyline(latlngs, { color: '#000000', weight: 18, opacity: 0, interactive:true, className:'statsim-track-hitbox' }).addTo(map);
+    protectTrackFromDarkMode(visibleTrackLayer);
+    hoverTrackLayer.on('mousemove', e => {
+      const idx = nearestPositionIndexFromLatLng(e.latlng);
+      if (idx != null) {
+        highlightMapPosition(idx, false);
+        syncPlotToOriginalIndex(idx, true);
+      }
+    });
+    hoverTrackLayer.on('mouseout', () => { clearMapHighlight(); clearPlotHover(); });
+    mapHomeBounds = visibleTrackLayer.getBounds();
+    resetMapView();
+  }
+
+  renderProfilePlot(f);
+  renderPositionTable(f.positions);
+}
+
+function nearestPositionIndexFromLatLng(latlng) {
+  if (!currentFlight || !currentFlight.positions.length) return null;
+  const target = map.latLngToLayerPoint(latlng);
+  let bestIdx = 0, bestDist = Infinity;
+  currentFlight.positions.forEach((p, i) => {
+    const pt = map.latLngToLayerPoint([p.latitude, p.longitude]);
+    const dx = pt.x - target.x, dy = pt.y - target.y;
+    const d = dx*dx + dy*dy;
+    if (d < bestDist) { bestDist = d; bestIdx = i; }
+  });
+  return bestIdx;
+}
+function nearestChartIndexForOriginalIndex(originalIndex) {
+  if (!chartOriginalIndices.length) return null;
+  let best = 0, bestDelta = Infinity;
+  chartOriginalIndices.forEach((idx, j) => { const d = Math.abs(idx - originalIndex); if (d < bestDelta) { bestDelta = d; best = j; } });
+  return best;
+}
+function highlightMapPosition(originalIndex, withTooltip=false) {
+  if (!currentFlight) return;
+  const p = currentFlight.positions[originalIndex];
+  if (!p) return;
+  if (!hoverMarker) hoverMarker = L.circleMarker([p.latitude, p.longitude], { radius:6, color:'#dc3545', weight:2, fillColor:'#dc3545', fillOpacity:0.9, interactive:false });
+  hoverMarker.setLatLng([p.latitude, p.longitude]);
+  if (!map.hasLayer(hoverMarker)) hoverMarker.addTo(map);
+  if (withTooltip) {
+    hoverMarker.unbindTooltip();
+    hoverMarker.bindTooltip(makePointTooltip(p), { direction:'top', opacity:0.95, sticky:true }).openTooltip();
+  }
+}
+function clearMapHighlight() { if (hoverMarker && map.hasLayer(hoverMarker)) map.removeLayer(hoverMarker); }
+function clearPlotHover() {
+  Plotly.Fx.unhover(profileDiv);
+  if (profileDiv && profileDiv.data && profileDiv.data.length) {
+    Plotly.relayout(profileDiv, { shapes: [] });
+  }
+}
+function setPlotHoverLine(chartIdx) {
+  if (chartIdx == null || !chartX[chartIdx]) return;
+  const x = chartX[chartIdx];
+  Plotly.relayout(profileDiv, {
+    shapes: [{
+      type:'line', xref:'x', yref:'paper', x0:x, x1:x, y0:0, y1:1,
+      line:{ color:'#6c757d', width:1.5, dash:'dash' }
+    }]
+  });
+}
+function syncPlotToOriginalIndex(originalIndex, showTooltip=false) {
+  const chartIdx = nearestChartIndexForOriginalIndex(originalIndex);
+  if (chartIdx == null) return;
+  setPlotHoverLine(chartIdx);
+  if (showTooltip) {
+    Plotly.Fx.hover(profileDiv, [
+      { curveNumber: 0, pointNumber: chartIdx },
+      { curveNumber: 1, pointNumber: chartIdx }
+    ]);
+  }
+}
+
+function renderProfilePlot(f) {
+  const step = Math.max(1, Math.ceil(f.positions.length / 3000));
+  const pts = [];
+  chartOriginalIndices = [];
+  f.positions.forEach((p, i) => { if (i % step === 0 || i === f.positions.length - 1) { pts.push(p); chartOriginalIndices.push(i); } });
+  const hasTime = pts.some(p => p.time);
+  chartX = pts.map((p, i) => hasTime && p.time ? p.time.toISOString() : i);
+  const altitude = pts.map(p => Number.isFinite(p.altitude) ? p.altitude : null);
+  const speed = pts.map(p => Number.isFinite(p.speed) ? p.speed : null);
+  const custom = pts.map((p, i) => [formatDateTime(p.time), Number.isFinite(p.altitude) ? Math.round(p.altitude) : null, Number.isFinite(p.speed) ? Math.round(p.speed) : null, chartOriginalIndices[i]]);
+
+  const traces = [
+    { name:'Altitude (ft)', x:chartX, y:altitude, customdata:custom, type:'scatter', mode:'lines', line:{ color:'#ffb000', width:2 }, yaxis:'y', hovertemplate:'%{customdata[0]}<br>Altitude: %{customdata[1]:,} ft<br>Speed: %{customdata[2]:,} kts<extra></extra>' },
+    { name:'Speed (kts)', x:chartX, y:speed, customdata:custom, type:'scatter', mode:'lines', line:{ color:'#ff4560', width:2 }, yaxis:'y2', hovertemplate:'%{customdata[0]}<br>Altitude: %{customdata[1]:,} ft<br>Speed: %{customdata[2]:,} kts<extra></extra>' }
+  ];
+  const layout = {
+    margin:{ l:56, r:58, t:10, b:52 },
+    hovermode:'x unified',
+    dragmode:'zoom',
+    showlegend:true,
+    legend:{ orientation:'h', x:0.5, xanchor:'center', y:-0.18 },
+    xaxis:{ title:'', showgrid:true, zeroline:false, showspikes:true, spikemode:'across', spikesnap:'data', spikedash:'dash', spikecolor:'#444', spikethickness:1 },
+    yaxis:{ title:'Altitude (ft)', rangemode:'tozero', zeroline:false },
+    yaxis2:{ title:'Speed (kts)', overlaying:'y', side:'right', rangemode:'tozero', showgrid:false, zeroline:false },
+    shapes: []
+  };
+  const config = { responsive:true, displaylogo:false, scrollZoom:true, modeBarButtonsToRemove:['lasso2d','select2d'] };
+  Plotly.newPlot(profileDiv, traces, layout, config).then(() => {
+    profileDiv.removeAllListeners?.('plotly_hover');
+    profileDiv.removeAllListeners?.('plotly_unhover');
+    profileDiv.on('plotly_hover', ev => {
+      if (!ev.points || !ev.points.length) return;
+      const chartIdx = ev.points[0].pointIndex;
+      const originalIdx = chartOriginalIndices[chartIdx];
+      setPlotHoverLine(chartIdx);
+      highlightMapPosition(originalIdx, false);
+    });
+    profileDiv.on('plotly_unhover', () => { clearMapHighlight(); Plotly.relayout(profileDiv, { shapes: [] }); });
+  });
+}
+
+function renderPositionTable(positions) {
+  const body = document.getElementById('positionRows');
+  if (!positions.length) { body.innerHTML = '<tr><td colspan="6">No position data found in this JSON.</td></tr>'; return; }
+  const maxRows = 2000;
+  const rows = positions.slice(0, maxRows).map(p => `<tr><td>${esc(formatDateTime(p.time))}</td><td>${p.latitude.toFixed(5)}</td><td>${p.longitude.toFixed(5)}</td><td>${Number.isFinite(p.altitude) ? Math.round(p.altitude) + ' ft' : '—'}</td><td>${Number.isFinite(p.speed) ? Math.round(p.speed) + ' kts' : '—'}</td><td>${Number.isFinite(p.heading) ? Math.round(p.heading) + '°' : '—'}</td></tr>`);
+  if (positions.length > maxRows) rows.push(`<tr><td colspan="6">Showing first ${maxRows.toLocaleString()} of ${positions.length.toLocaleString()} samples.</td></tr>`);
+  body.innerHTML = rows.join('');
+}
+async function readJsonFile(file) { return JSON.parse(await file.text()); }
+async function loadFiles(files) {
+  const jsonFiles = Array.from(files).filter(f => f.name.toLowerCase().endsWith('.json'));
+  if (!jsonFiles.length) { showError('No JSON file found.'); return; }
+  const file = jsonFiles[0];
+  try { renderFlight(extractFlight(await readJsonFile(file), file.name)); }
+  catch (err) { showError(`Could not load ${file.name}:\n${err.message || err}`); }
+}
+
+initMap();
+const dz = document.getElementById('dropzone');
+dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
+dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('dragover'); loadFiles(e.dataTransfer.files); });
+document.getElementById('fileInput').addEventListener('change', e => loadFiles(e.target.files));
+</script>
+</body>
+</html>

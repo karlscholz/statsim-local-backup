@@ -1,0 +1,737 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>StatSim Bulk Statistics Viewer</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js"></script>
+  <style>
+    :root { --border:#dee2e6; --muted:#6c757d; --soft:#f8f9fa; --shadow:0 0.5rem 1rem rgba(0,0,0,.08); }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; color:#212529; background:#fff; }
+    .container { max-width: 1280px; margin:0 auto; padding:18px 14px 36px; }
+    h1 { font-size:1.85rem; font-weight:500; margin:0 0 10px; }
+    h2 { font-size:1.15rem; font-weight:600; margin:0 0 10px; }
+    .hint { color:var(--muted); margin:0 0 14px; }
+    .dropzone { border:2px dashed #adb5bd; background:var(--soft); border-radius:14px; padding:16px; margin:12px 0 16px; display:flex; gap:14px; align-items:center; justify-content:space-between; flex-wrap:wrap; }
+    .dropzone.dragover { border-color:#0d6efd; background:#eef5ff; }
+    .controls { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+    input[type=file] { max-width:100%; }
+    #map { height:460px; width:100%; border:1px solid var(--border); border-radius:6px; overflow:hidden; margin:8px 0 14px; }
+    .leaflet-control-home { width:26px; height:26px; line-height:26px; display:block; text-align:center; text-decoration:none; font-size:17px; font-weight:700; color:#111 !important; background:#fff !important; }
+    .leaflet-control-home:hover { background:#f1f3f5 !important; color:#111 !important; }
+    .filterbar { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin:0 0 20px; }
+    .filterbar .filter-status { color:#495057; font-size:.94rem; }
+    .statsim-track-line { filter:none !important; forced-color-adjust:none !important; }
+    .cards { display:grid; grid-template-columns: repeat(8, 1fr); gap:12px; margin: 10px 0 20px; }
+    .card { border:1px solid var(--border); border-radius:12px; padding:12px 14px; box-shadow: var(--shadow); background:#fff; min-width:0; }
+    .card .label { color:var(--muted); font-size:.86rem; }
+    .card .value { font-size:1.25rem; font-weight:650; margin-top:4px; overflow-wrap:anywhere; }
+    .charts { display:grid; grid-template-columns: 1fr 1fr; gap:16px; margin: 18px 0; }
+    .chart-card { border:1px solid var(--border); border-radius:12px; padding:14px; height:390px; box-shadow: var(--shadow); overflow:hidden; background:#fff; }
+    .chart-card.tall { height:440px; }
+    .chart-canvas { position:relative; height:315px; width:100%; }
+    .chart-card.tall .chart-canvas { height:365px; }
+    .chart-card canvas { width:100% !important; height:100% !important; display:block; }
+    table { width:100%; border-collapse:collapse; }
+    th, td { padding:.45rem .5rem; border-bottom:1px solid var(--border); text-align:left; vertical-align:top; }
+    th { font-weight:700; }
+    tbody tr:nth-child(odd) td { background:#f8f9fa; }
+    .table-wrap { max-height: 520px; overflow:auto; border:1px solid var(--border); border-radius:6px; }
+    .table-wrap thead th { position:sticky; top:0; z-index:1; background:#fff; }
+    .error { color:#842029; background:#f8d7da; border:1px solid #f5c2c7; padding:10px 12px; border-radius:8px; margin:12px 0; white-space:pre-wrap; }
+    .status { color:#495057; margin:8px 0 0; }
+    button { border:1px solid var(--border); background:#fff; border-radius:8px; padding:.45rem .7rem; cursor:pointer; }
+    button:hover { background:#f1f3f5; }
+    @media (max-width:1100px) { .cards { grid-template-columns: repeat(3, 1fr); } }
+    @media (max-width:900px) { .charts { grid-template-columns:1fr; } }
+    @media (max-width:650px) { .cards { grid-template-columns:1fr; } #map { height:360px; } }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>StatSim bulk statistics viewer</h1>
+    <p class="hint">Drag many StatSim JSON files here, or choose multiple files. For diversion/go-around detection, download <a href="https://davidmegginson.github.io/ourairports-data/airports.csv" target="_blank" rel="noopener">OurAirports airports.csv</a> and drop it in with the JSON files, or keep it next to this HTML file. File contents stay local in your browser.</p>
+
+    <div id="dropzone" class="dropzone">
+      <div>
+        <strong>Drop JSON files or a folder</strong><br />
+        <span class="hint">The map shows all tracks. Charts show top 30 or all values if fewer than 30 exist. Diversion/incomplete and go-around stats use airport elevation from airports.csv, when provided.</span>
+      </div>
+      <div class="controls">
+        <input id="fileInput" type="file" accept=".json,.csv,application/json,text/csv" multiple />
+        <button id="clearBtn" type="button">Clear</button>
+      </div>
+    </div>
+    <div id="status" class="status">No flights loaded yet.</div>
+    <div id="airportStatus" class="status">Airport elevation database: not loaded yet.</div>
+    <div id="error" class="error" style="display:none"></div>
+
+    <div class="cards">
+      <div class="card"><div class="label">Flights</div><div id="totalFlights" class="value">0</div></div>
+      <div class="card"><div class="label">Total time</div><div id="totalTime" class="value">—</div></div>
+      <div class="card"><div class="label">Most used aircraft</div><div id="topAircraft" class="value">—</div></div>
+      <div class="card"><div class="label">Most visited airport</div><div id="topAirport" class="value">—</div></div>
+      <div class="card"><div class="label">Top callsign</div><div id="topCallsign" class="value">—</div></div>
+      <div class="card"><div class="label">Top route</div><div id="topRoute" class="value">—</div></div>
+      <div class="card"><div class="label">Diversions</div><div id="totalDiversions" class="value">—</div></div>
+      <div class="card"><div class="label">Go-arounds</div><div id="totalGoArounds" class="value">—</div></div>
+    </div>
+
+    <div id="map"></div>
+
+    <div class="filterbar">
+      <button id="resetFiltersBtn" type="button">Reset map filters</button>
+      <span id="filterStatus" class="filter-status">Map filter: none</span>
+    </div>
+
+    <div class="charts">
+      <div class="chart-card tall"><h2>Top aircraft</h2><div class="chart-canvas"><canvas id="aircraftChart"></canvas></div></div>
+      <div class="chart-card tall"><h2>Top callsigns</h2><div class="chart-canvas"><canvas id="callsignChart"></canvas></div></div>
+      <div class="chart-card tall"><h2>Top routes</h2><div class="chart-canvas"><canvas id="routeChart"></canvas></div></div>
+      <div class="chart-card"><h2>Diversions</h2><div class="chart-canvas"><canvas id="diversionChart"></canvas></div></div>
+      <div class="chart-card"><h2>Go-arounds</h2><div class="chart-canvas"><canvas id="goAroundChart"></canvas></div></div>
+      <div class="chart-card tall"><h2>Airport visits: total</h2><div class="chart-canvas"><canvas id="airportChart"></canvas></div></div>
+      <div class="chart-card tall"><h2>Departure airports</h2><div class="chart-canvas"><canvas id="depAirportChart"></canvas></div></div>
+      <div class="chart-card tall"><h2>Arrival airports</h2><div class="chart-canvas"><canvas id="arrAirportChart"></canvas></div></div>
+      <div class="chart-card"><h2>Flight duration</h2><div class="chart-canvas"><canvas id="durationChart"></canvas></div></div>
+      <div class="chart-card"><h2>Cruise flight level / max altitude</h2><div class="chart-canvas"><canvas id="flightLevelChart"></canvas></div></div>
+      <div class="chart-card"><h2>Departure time of day</h2><div class="chart-canvas"><canvas id="depHourChart"></canvas></div></div>
+      <div class="chart-card"><h2>Arrival time of day</h2><div class="chart-canvas"><canvas id="arrHourChart"></canvas></div></div>
+      <div class="chart-card"><h2>Weekday</h2><div class="chart-canvas"><canvas id="weekdayChart"></canvas></div></div>
+      <div class="chart-card"><h2>Years</h2><div class="chart-canvas"><canvas id="yearChart"></canvas></div></div>
+      <div class="chart-card"><h2>Month</h2><div class="chart-canvas"><canvas id="monthChart"></canvas></div></div>
+    </div>
+
+    <h2>Flights</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Date</th><th>Callsign</th><th>Route</th><th>Aircraft</th><th>Duration</th><th>Max alt</th><th>Flight status</th><th>Departure</th><th>Arrival</th><th>Go-around</th><th>Samples</th><th>File</th></tr></thead>
+        <tbody id="flightRows"><tr><td colspan="12">Drop JSON files to build the table.</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+<script>
+const POSITION_ARRAY_KEYS = ['positions','positionReports','position_reports','track','tracks','points','path','routePoints','route_points','samples','replay','flightPositions','dataPoints'];
+const LAT_KEYS = ['latitude','lat','Latitude','Lat'];
+const LON_KEYS = ['longitude','lon','lng','Longitude','Lon','Lng'];
+const ALT_KEYS = ['altitude','alt','altitudeFt','altitudeFeet','altitude_feet','Altitude'];
+const SPD_KEYS = ['speed','groundSpeed','groundspeed','groundSpeedKts','gs','Speed'];
+const HDG_KEYS = ['heading','hdg','trueHeading','track','Heading'];
+const TIME_KEYS = ['time','timestamp','date','createdAt','created_at','logTime','recordedAt','seenAt','Time'];
+const COLORS = ['#000000','#0b5ed7','#146c43','#b02a37','#5a189a','#d9480f','#087f5b','#a61e4d','#364fc7','#0b7285','#7f4f24','#495057','#862e9c','#1c7ed6','#2b8a3e','#c92a2a'];
+const TOP_LIMIT = 30;
+
+function normKey(k) { return String(k).toLowerCase().replace(/[^a-z0-9]/g, ''); }
+function esc(v) { return String(v ?? '—').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])); }
+function isObj(v) { return v && typeof v === 'object' && !Array.isArray(v); }
+function asText(v) { if (v == null || v === '') return ''; if (typeof v === 'object') return formatObjectValue(v); return String(v); }
+function parseNum(v) { if (v == null || v === '') return null; if (typeof v === 'number' && Number.isFinite(v)) return v; const m = String(v).replace(',', '.').match(/-?\d+(?:\.\d+)?/); return m ? Number(m[0]) : null; }
+function getByKeys(obj, keys) { if (!isObj(obj)) return undefined; const wanted = new Set(keys.map(normKey)); for (const [k,v] of Object.entries(obj)) if (wanted.has(normKey(k)) && v !== null && v !== '') return v; return undefined; }
+function getNumByKeys(obj, keys) { return parseNum(getByKeys(obj, keys)); }
+function looksLikePositionArray(arr) { if (!Array.isArray(arr) || arr.length < 2) return false; let hits = 0; for (const item of arr.slice(0, 20)) if (isObj(item) && getNumByKeys(item, LAT_KEYS) != null && getNumByKeys(item, LON_KEYS) != null) hits++; return hits >= 2; }
+function findField(root, keys, maxDepth = 6) {
+  const wanted = new Set(keys.map(normKey));
+  function rec(v, depth) {
+    if (depth < 0 || v == null) return undefined;
+    if (Array.isArray(v)) { if (looksLikePositionArray(v)) return undefined; for (const item of v) { const r = rec(item, depth - 1); if (r !== undefined) return r; } return undefined; }
+    if (typeof v !== 'object') return undefined;
+    for (const [k,val] of Object.entries(v)) if (wanted.has(normKey(k)) && val !== null && val !== '') return val;
+    for (const val of Object.values(v)) { const r = rec(val, depth - 1); if (r !== undefined) return r; }
+    return undefined;
+  }
+  return rec(root, maxDepth);
+}
+function findBestPositionArray(root) {
+  let best = [];
+  function rec(v, depth) {
+    if (depth < 0 || v == null) return;
+    if (Array.isArray(v)) { if (looksLikePositionArray(v) && v.length > best.length) best = v; for (const item of v) rec(item, depth - 1); }
+    else if (typeof v === 'object') for (const [k,val] of Object.entries(v)) { if (Array.isArray(val) && POSITION_ARRAY_KEYS.map(normKey).includes(normKey(k)) && looksLikePositionArray(val) && val.length > best.length) best = val; rec(val, depth - 1); }
+  }
+  rec(root, 10);
+  return best;
+}
+function parseDateValue(v) {
+  if (v == null || v === '') return null;
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v;
+  if (typeof v === 'number') { const ms = v > 1e12 ? v : v > 1e9 ? v * 1000 : null; if (!ms) return null; const d = new Date(ms); return Number.isNaN(d.getTime()) ? null : d; }
+  let s = String(v).trim(); if (!s) return null;
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(s)) s = s.replace(' ', 'T') + 'Z';
+  else if (/^\d{4}-\d{2}-\d{2}T/.test(s) && !/[zZ]|[+-]\d{2}:?\d{2}$/.test(s)) s += 'Z';
+  const d = new Date(s); return Number.isNaN(d.getTime()) ? null : d;
+}
+function pad(n) { return String(n).padStart(2, '0'); }
+function formatDate(d) { return d ? `${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())}` : '—'; }
+function formatDateTime(d) { return d ? `${formatDate(d)} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}` : '—'; }
+function durationText(ms) { if (!ms || !Number.isFinite(ms) || ms < 0) return '—'; const total = Math.round(ms / 60000); const h = Math.floor(total / 60); const m = total % 60; return h ? `${h}h ${m}m` : `${m}m`; }
+function formatObjectValue(obj) { if (!isObj(obj)) return asText(obj); const name = getByKeys(obj, ['name','airportName','fullName']); const icao = getByKeys(obj, ['icao','icaoCode','ident','airportIcao','airportICAO']); const iata = getByKeys(obj, ['iata','iataCode']); if (name && icao) return `${name} (${icao})`; if (name && iata) return `${name} (${iata})`; if (icao) return String(icao); if (name) return String(name); return JSON.stringify(obj); }
+function formatAirport(v) { const t = asText(v); return t || '—'; }
+function airportIcao(v) { const t = formatAirport(v); const m = t.match(/\b[A-Z]{4}\b/); return m ? m[0] : (t === '—' ? '' : t); }
+function firstAirportIcaoFromFields(raw, keys) {
+  const v = findField(raw, keys, 7);
+  return airportIcao(v);
+}
+
+const AIRPORT_CSV_FILE_NAME = 'airports.csv';
+const DEPARTURE_GROUND_AGL_FT = 500;
+const DEPARTURE_GROUND_SPEED_KT = 100;
+const DEPARTURE_LOOKAHEAD_MINUTES = 20;
+const DEPARTURE_LOOKAHEAD_SAMPLES = 60;
+const ARRIVAL_GROUND_AGL_FT = 400;
+const ARRIVAL_GROUND_SPEED_KT = 90;
+const ARRIVAL_LOOKBACK_MINUTES = 12;
+const ARRIVAL_LOOKBACK_SAMPLES = 45;
+const GO_AROUND_LOW_AGL_FT = 1200;
+const GO_AROUND_RECLIMB_FT = 700;
+const GO_AROUND_MIN_PROGRESS = 0.35;
+
+let airportDb = new Map();
+let airportDbLoaded = false;
+let airportDbReadyPromise = null;
+let airportDbStatusText = 'Airport elevation database: not loaded yet.';
+
+function isAirportIcaoCode(icao) { return /^[A-Z]{4}$/.test(String(icao || '')); }
+function setAirportStatus(text) {
+  airportDbStatusText = text;
+  const el = document.getElementById('airportStatus');
+  if (el) el.textContent = text;
+}
+function csvParseRows(text) {
+  const rows = [];
+  let row = [], field = '', inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i], next = text[i + 1];
+    if (inQuotes) {
+      if (ch === '"' && next === '"') { field += '"'; i++; }
+      else if (ch === '"') inQuotes = false;
+      else field += ch;
+    } else {
+      if (ch === '"') inQuotes = true;
+      else if (ch === ',') { row.push(field); field = ''; }
+      else if (ch === '\n') { row.push(field); if (row.some(v => v !== '')) rows.push(row); row = []; field = ''; }
+      else if (ch !== '\r') field += ch;
+    }
+  }
+  row.push(field);
+  if (row.some(v => v !== '')) rows.push(row);
+  return rows;
+}
+function parseAirportsCsvText(text, sourceLabel = AIRPORT_CSV_FILE_NAME) {
+  const rows = csvParseRows(text);
+  if (rows.length < 2) throw new Error('CSV is empty or missing rows.');
+  const headers = rows[0].map(h => normKey(h));
+  const idx = (...names) => names.map(normKey).map(n => headers.indexOf(n)).find(i => i >= 0) ?? -1;
+  const iIdent = idx('icao_code', 'gps_code', 'ident');
+  const iName = idx('name');
+  const iElev = idx('elevation_ft', 'elevationft', 'elevation');
+  const iLat = idx('latitude_deg', 'latitudedeg', 'latitude', 'lat');
+  const iLon = idx('longitude_deg', 'longitudedeg', 'longitude', 'lon', 'lng');
+  if (iIdent < 0 || iElev < 0) throw new Error('CSV needs ICAO/gps_code/ident and elevation_ft columns.');
+
+  const db = new Map();
+  for (const row of rows.slice(1)) {
+    const icao = String(row[iIdent] || '').trim().toUpperCase();
+    if (!isAirportIcaoCode(icao)) continue;
+    const elevationFt = parseNum(row[iElev]);
+    if (!Number.isFinite(elevationFt)) continue;
+    const lat = iLat >= 0 ? parseNum(row[iLat]) : null;
+    const lon = iLon >= 0 ? parseNum(row[iLon]) : null;
+    db.set(icao, {
+      icao,
+      elevationFt,
+      latitude: Number.isFinite(lat) ? lat : null,
+      longitude: Number.isFinite(lon) ? lon : null,
+      name: iName >= 0 ? String(row[iName] || '').trim() : ''
+    });
+  }
+  if (!db.size) throw new Error('No ICAO airports with elevation_ft found in CSV.');
+  airportDb = db;
+  airportDbLoaded = true;
+  setAirportStatus(`Airport elevation database: loaded ${db.size.toLocaleString()} airports from ${sourceLabel}.`);
+}
+async function tryAutoLoadAirportsCsv() {
+  if (airportDbLoaded) return true;
+  try {
+    const response = await fetch(AIRPORT_CSV_FILE_NAME, { cache:'no-store' });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    parseAirportsCsvText(await response.text(), AIRPORT_CSV_FILE_NAME);
+    return true;
+  } catch (err) {
+    airportDbLoaded = false;
+    setAirportStatus(`Airport elevation database: not loaded automatically (${err.message || err}). Drop airports.csv with your JSONs, or open this folder via a local web server.`);
+    return false;
+  }
+}
+function ensureAirportDbLoaded() {
+  if (airportDbLoaded) return Promise.resolve(true);
+  if (!airportDbReadyPromise) airportDbReadyPromise = tryAutoLoadAirportsCsv();
+  return airportDbReadyPromise;
+}
+function airportInfo(icao) { return airportDb.get(String(icao || '').toUpperCase()) || null; }
+function airportElevationFt(icao) { const info = airportInfo(icao); return info ? info.elevationFt : null; }
+function aglFt(point, airportElevation) {
+  if (!point || !Number.isFinite(point.altitude) || !Number.isFinite(airportElevation)) return null;
+  return point.altitude - airportElevation;
+}
+function initialDepartureSamples(f) {
+  const withAlt = f.positions.filter(p => Number.isFinite(p.altitude));
+  if (!withAlt.length) return [];
+  const firstTimed = withAlt.find(p => p.time);
+  if (firstTimed) {
+    const cutoff = firstTimed.time.getTime() + DEPARTURE_LOOKAHEAD_MINUTES * 60000;
+    const timed = withAlt.filter(p => p.time && p.time.getTime() <= cutoff);
+    if (timed.length >= 3) return timed;
+  }
+  return withAlt.slice(0, DEPARTURE_LOOKAHEAD_SAMPLES);
+}
+function recentArrivalSamples(f) {
+  const withAlt = f.positions
+    .map((p, index) => ({ point: p, index }))
+    .filter(x => Number.isFinite(x.point.altitude));
+  if (!withAlt.length) return [];
+
+  // Important: only arrival samples AFTER the flight's peak altitude count.
+  // Otherwise a short, split flight that ends airborne can accidentally count
+  // its takeoff/taxi samples as "arrival ground contact" because they fall
+  // inside the final X-minute lookback window.
+  let peak = withAlt[0];
+  for (const item of withAlt) {
+    if (item.point.altitude > peak.point.altitude) peak = item;
+  }
+
+  const lastTimed = [...withAlt].reverse().find(x => x.point.time);
+  let candidates;
+  if (lastTimed) {
+    const cutoff = lastTimed.point.time.getTime() - ARRIVAL_LOOKBACK_MINUTES * 60000;
+    candidates = withAlt.filter(x => x.point.time && x.point.time.getTime() >= cutoff);
+    if (candidates.length < 3) candidates = withAlt.slice(-ARRIVAL_LOOKBACK_SAMPLES);
+  } else {
+    candidates = withAlt.slice(-ARRIVAL_LOOKBACK_SAMPLES);
+  }
+
+  const afterPeak = candidates.filter(x => x.index >= peak.index).map(x => x.point);
+  return afterPeak.length ? afterPeak : candidates.map(x => x.point);
+}
+function hasDepartureGroundContact(f, airportElevation) {
+  const samples = initialDepartureSamples(f);
+  return samples.some(p => {
+    const agl = aglFt(p, airportElevation);
+    if (!Number.isFinite(agl)) return false;
+    const speedOk = !Number.isFinite(p.speed) || p.speed <= DEPARTURE_GROUND_SPEED_KT;
+    return agl >= -250 && agl <= DEPARTURE_GROUND_AGL_FT && speedOk;
+  });
+}
+function hasArrivalGroundContact(f, airportElevation) {
+  const samples = recentArrivalSamples(f);
+  return samples.some(p => {
+    const agl = aglFt(p, airportElevation);
+    if (!Number.isFinite(agl)) return false;
+    const speedOk = !Number.isFinite(p.speed) || p.speed <= ARRIVAL_GROUND_SPEED_KT;
+    return agl >= -250 && agl <= ARRIVAL_GROUND_AGL_FT && speedOk;
+  });
+}
+function groundContactText(value) {
+  if (value == null) return 'Unknown';
+  return value ? 'Ground contact seen' : 'No ground contact';
+}
+function detectGoAround(f, airportElevation) {
+  if (!Number.isFinite(airportElevation)) return null;
+  const samples = f.positions.filter(p => Number.isFinite(p.altitude));
+  if (samples.length < 8) return false;
+
+  const startIndex = Math.floor(samples.length * GO_AROUND_MIN_PROGRESS);
+  for (let i = startIndex; i < samples.length - 3; i++) {
+    const agl = aglFt(samples[i], airportElevation);
+    if (!Number.isFinite(agl) || agl < -250 || agl > GO_AROUND_LOW_AGL_FT) continue;
+
+    // Ignore taxi/after-landing samples: a go-around low point should still be moving like an aircraft in flight.
+    if (Number.isFinite(samples[i].speed) && samples[i].speed < ARRIVAL_GROUND_SPEED_KT) continue;
+
+    let maxAfter = agl;
+    for (let j = i + 1; j < samples.length; j++) {
+      const a = aglFt(samples[j], airportElevation);
+      if (Number.isFinite(a)) maxAfter = Math.max(maxAfter, a);
+    }
+    if (maxAfter - agl >= GO_AROUND_RECLIMB_FT && maxAfter >= GO_AROUND_LOW_AGL_FT) return true;
+  }
+  return false;
+}
+function updateDiversionStatuses(fs) {
+  fs.forEach(f => {
+    const depElevation = airportElevationFt(f.depIcao);
+    const arrElevation = airportElevationFt(f.arrIcao);
+    const fieldMismatch = !!(
+      (f.filedArrIcao && f.actualArrIcao && f.filedArrIcao !== f.actualArrIcao) ||
+      (f.filedDepIcao && f.actualDepIcao && f.filedDepIcao !== f.actualDepIcao)
+    );
+
+    f.departureAirportElevationFt = depElevation;
+    f.arrivalAirportElevationFt = arrElevation;
+    f.departureGroundContact = Number.isFinite(depElevation) ? hasDepartureGroundContact(f, depElevation) : null;
+    f.arrivalGroundContact = Number.isFinite(arrElevation) ? hasArrivalGroundContact(f, arrElevation) : null;
+    f.goAroundDetected = Number.isFinite(arrElevation) ? detectGoAround(f, arrElevation) : null;
+
+    const reasons = [];
+    if (fieldMismatch) reasons.push('filed/actual airport mismatch');
+    if (!Number.isFinite(depElevation)) reasons.push(`no airport elevation found for departure ${f.depIcao}`);
+    else if (!f.departureGroundContact) reasons.push(`no initial low/slow sample near ${f.depIcao} elevation (${Math.round(depElevation).toLocaleString()} ft)`);
+    if (!Number.isFinite(arrElevation)) reasons.push(`no airport elevation found for arrival ${f.arrIcao}`);
+    else if (!f.arrivalGroundContact) reasons.push(`no final low/slow sample near ${f.arrIcao} elevation (${Math.round(arrElevation).toLocaleString()} ft)`);
+
+    if (fieldMismatch || f.departureGroundContact === false || f.arrivalGroundContact === false) {
+      f.flightStatus = 'Diverted / incomplete';
+      f.isDiverted = true;
+      f.diversionReason = reasons.join('; ');
+    } else if (f.departureGroundContact === true && f.arrivalGroundContact === true) {
+      f.flightStatus = 'Flown as filed';
+      f.isDiverted = false;
+      f.diversionReason = `initial and final low/slow samples match ${f.depIcao}/${f.arrIcao} elevations`;
+    } else {
+      f.flightStatus = 'Unknown airport elevation';
+      f.isDiverted = false;
+      f.diversionReason = reasons.join('; ') || 'airport elevation unavailable';
+    }
+
+    f.departureStatus = groundContactText(f.departureGroundContact);
+    f.arrivalStatus = groundContactText(f.arrivalGroundContact);
+  });
+}
+function diversionStatusLabel(f) { return f.flightStatus || (f.isDiverted ? 'Diverted / incomplete' : 'Flown as filed'); }
+function goAroundStatusLabel(f) { return f.goAroundDetected == null ? 'Unknown airport elevation' : f.goAroundDetected ? 'Go-around detected' : 'No go-around'; }
+function simplifyAircraft(v) {
+  const t = asText(v).trim();
+  if (!t || t === '—') return 'Unknown';
+
+  // Use the aircraft ICAO/type code the way it appears in vPilot/VATSIM:
+  // A20N, A320, A321, A388, CONC, etc.
+  // The rest after "/" is equipment/surveillance suffix and is intentionally
+  // not included in the statistics label.
+  return t.split('/')[0].trim() || t;
+}
+function filenameFlightId(name) { let m = name.match(/_statsim_([^_.]+)\.json$/i); if (m) return m[1]; m = name.match(/^statsim_([^_]+)_/i); return m ? m[1] : ''; }
+function extractPositions(raw) { const arr = findBestPositionArray(raw); return arr.map(p => ({ time: parseDateValue(getByKeys(p, TIME_KEYS)), latitude: getNumByKeys(p, LAT_KEYS), longitude: getNumByKeys(p, LON_KEYS), altitude: getNumByKeys(p, ALT_KEYS), speed: getNumByKeys(p, SPD_KEYS), heading: getNumByKeys(p, HDG_KEYS) })).filter(p => Number.isFinite(p.latitude) && Number.isFinite(p.longitude)); }
+function extractFlight(raw, fileName) {
+  const positions = extractPositions(raw);
+  const times = positions.map(p => p.time).filter(Boolean);
+  const firstTime = times[0] || null, lastTime = times[times.length - 1] || null;
+  const depTime = parseDateValue(findField(raw, ['departureTime','departure_time','takeoffTime','takeoff_time','startTime','startedAt','started_at','logonTime','firstSeen'], 5)) || firstTime;
+  const arrTime = parseDateValue(findField(raw, ['arrivalTime','arrival_time','landingTime','landing_time','endTime','endedAt','ended_at','lastSeen'], 5)) || lastTime;
+  const durationMs = depTime && arrTime ? arrTime - depTime : (firstTime && lastTime ? lastTime - firstTime : null);
+  const depAirport = findField(raw, ['departureAirport','departure','departureIcao','departureICAO','dep','origin','from'], 5);
+  const arrAirport = findField(raw, ['arrivalAirport','arrival','arrivalIcao','arrivalICAO','arr','destination','to'], 5);
+  const callsign = asText(findField(raw, ['callsign','callSign','cidCallsign'], 5)) || 'Unknown';
+  const route = asText(findField(raw, ['route','plannedRoute','flightPlanRoute','flight_plan_route'], 7)) || '—';
+  const aircraft = asText(findField(raw, ['aircraft','aircraftType','aircraft_type','aircraftIcao','aircraftICAO','aircraftShort','aircraft_faa'], 6)) || '—';
+  const id = asText(findField(raw, ['id','flightId','flight_id','statsimId','statsim_id','logId','sessionId'], 3)) || filenameFlightId(fileName) || 'unknown';
+  const maxAlt = positions.reduce((m,p) => Number.isFinite(p.altitude) ? Math.max(m, p.altitude) : m, 0);
+  const depIcao = airportIcao(depAirport) || 'FROM';
+  const arrIcao = airportIcao(arrAirport) || 'TO';
+  const filedDepIcao = firstAirportIcaoFromFields(raw, ['filedDepartureAirport','filedDepartureIcao','filedDepartureICAO','plannedDepartureAirport','plannedDepartureIcao','plannedDepartureICAO','flightPlanDeparture','flightPlanDepartureAirport','flightPlanDepartureIcao','flightPlanOrigin','plannedOrigin','filedOrigin']);
+  const filedArrIcao = firstAirportIcaoFromFields(raw, ['filedArrivalAirport','filedArrivalIcao','filedArrivalICAO','filedDestination','plannedArrivalAirport','plannedArrivalIcao','plannedArrivalICAO','plannedDestination','plannedDestinationAirport','flightPlanArrival','flightPlanArrivalAirport','flightPlanArrivalIcao','flightPlanDestination','flightPlanDestinationAirport','filedArrival']);
+  const actualDepIcao = firstAirportIcaoFromFields(raw, ['actualDepartureAirport','actualDepartureIcao','actualDepartureICAO','takeoffAirport','takeoffAirportIcao','originAirportActual','departureAirportActual']) || depIcao;
+  const actualArrIcao = firstAirportIcaoFromFields(raw, ['actualArrivalAirport','actualArrivalIcao','actualArrivalICAO','landingAirport','landingAirportIcao','landedAirport','destinationAirportActual','arrivalAirportActual']) || arrIcao;
+  const isDiverted = false; // filled in after all JSONs are loaded, using airport elevation from airports.csv
+  const routeKey = `${depIcao}-${arrIcao}`;
+  return { raw, fileName, id, callsign, route, aircraft, aircraftSimple:simplifyAircraft(aircraft), depAirport:formatAirport(depAirport), arrAirport:formatAirport(arrAirport), depIcao, arrIcao, filedDepIcao, filedArrIcao, actualDepIcao, actualArrIcao, isDiverted, flightStatus:'not calculated yet', departureStatus:'not calculated yet', arrivalStatus:'not calculated yet', diversionReason:'not calculated yet', departureAirportElevationFt:null, arrivalAirportElevationFt:null, departureGroundContact:null, arrivalGroundContact:null, goAroundDetected:null, routeKey, depTime, arrTime, durationMs, positions, maxAlt, title:`${callsign} ${routeKey}` };
+}
+
+let map, groupLayer, charts = {}, flights = [], flightLayers = [], mapHomeBounds = null;
+let activeFilterIds = null, activeFilterLabel = '';
+let hoverFilterIds = null, hoverFilterLabel = '';
+function initMap() {
+  map = L.map('map').setView([50, 10], 4);
+  L.tileLayer('https://tile.openstreetmap.de/{z}/{x}/{y}.png', { maxZoom:19, attribution:'&copy; OpenStreetMap contributors' }).addTo(map);
+  groupLayer = L.featureGroup().addTo(map);
+  addMapHomeControl();
+}
+function addMapHomeControl() {
+  const HomeControl = L.Control.extend({
+    options: { position: 'topleft' },
+    onAdd: function() {
+      const box = L.DomUtil.create('div', 'leaflet-bar leaflet-control');
+      const link = L.DomUtil.create('a', 'leaflet-control-home', box);
+      link.href = '#';
+      link.title = 'Reset map view';
+      link.setAttribute('aria-label', 'Reset map view');
+      link.innerHTML = '⌂';
+      L.DomEvent.disableClickPropagation(box);
+      L.DomEvent.on(link, 'click', e => { L.DomEvent.preventDefault(e); resetMapView(); });
+      return box;
+    }
+  });
+  map.addControl(new HomeControl());
+}
+function resetMapView() {
+  if (mapHomeBounds && mapHomeBounds.isValid && mapHomeBounds.isValid()) map.fitBounds(mapHomeBounds, { padding:[25,25] });
+  else map.setView([50, 10], 4);
+}
+function showError(msg) { const el = document.getElementById('error'); el.textContent = msg; el.style.display = msg ? 'block' : 'none'; }
+function setText(id, val) { document.getElementById(id).textContent = val || '—'; }
+function flightKey(f) { return `${f.id}|${f.fileName}`; }
+function countBy(items) { const m = new Map(); for (const item of items) if (item) m.set(item, (m.get(item) || 0) + 1); return [...m.entries()].sort((a,b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0]))); }
+function topEntries(entries) { return entries.slice(0, Math.min(TOP_LIMIT, entries.length)); }
+function sum(nums) { return nums.reduce((a,b) => a + (Number.isFinite(b) ? b : 0), 0); }
+function destroyChart(id) { if (charts[id]) { charts[id].destroy(); delete charts[id]; } }
+function setOfFlightsWhere(fn) { return new Set(flights.filter(fn).map(flightKey)); }
+function filterLabelText() { if (hoverFilterIds) return `Hover filter: ${hoverFilterLabel}`; if (activeFilterIds) return `Active filter: ${activeFilterLabel}`; return 'Map filter: none'; }
+function updateFilterStatus() { const el = document.getElementById('filterStatus'); if (el) el.textContent = filterLabelText(); }
+function effectiveFilterIds() { return hoverFilterIds || activeFilterIds; }
+function updateMapStyles() {
+  const ids = effectiveFilterIds();
+  for (const item of flightLayers) {
+    if (!ids) {
+      item.line.setStyle({ color:item.baseColor, weight:2.7, opacity:0.88 });
+    } else if (ids.has(item.key)) {
+      item.line.setStyle({ color:'#d00000', weight:4.3, opacity:0.98 });
+      item.line.bringToFront();
+    } else {
+      item.line.setStyle({ color:'#707070', weight:1.5, opacity:0.38 });
+    }
+  }
+  updateFilterStatus();
+}
+function setHoverFilter(ids, label) { hoverFilterIds = ids; hoverFilterLabel = label; updateMapStyles(); }
+function clearHoverFilter() { if (!hoverFilterIds) return; hoverFilterIds = null; hoverFilterLabel = ''; updateMapStyles(); }
+function setActiveFilter(ids, label) { activeFilterIds = ids; activeFilterLabel = label; hoverFilterIds = null; hoverFilterLabel = ''; updateMapStyles(); }
+function resetMapFilters() { activeFilterIds = null; activeFilterLabel = ''; hoverFilterIds = null; hoverFilterLabel = ''; updateMapStyles(); }
+function barChart(id, labels, values, label, opts = {}) {
+  destroyChart(id);
+  const canvas = document.getElementById(id);
+  const filters = opts.filters || [];
+  const title = opts.title || label;
+  const chart = new Chart(canvas, {
+    type:'bar',
+    data:{ labels, datasets:[{ label, data:values, backgroundColor:'#0b5ed7', borderColor:'#052c65', borderWidth:1 }] },
+    options:{
+      responsive:true, maintainAspectRatio:false, animation:false, resizeDelay:100,
+      onHover:(event, elements) => {
+        canvas.style.cursor = elements.length ? 'pointer' : 'default';
+        if (elements.length) {
+          const idx = elements[0].index;
+          if (filters[idx]) setHoverFilter(filters[idx], `${title}: ${labels[idx]}`);
+        } else {
+          clearHoverFilter();
+        }
+      },
+      onClick:(event, elements) => {
+        if (!elements.length) return;
+        const idx = elements[0].index;
+        if (filters[idx]) setActiveFilter(filters[idx], `${title}: ${labels[idx]}`);
+      },
+      plugins:{ legend:{ display:false }, tooltip:{ mode:'index', intersect:false } },
+      scales:{ y:{ beginAtZero:true, ticks:{ precision:0 } }, x:{ ticks:{ autoSkip:!!opts.autoSkip, maxRotation:60, minRotation:0 } } }
+    }
+  });
+  canvas.addEventListener('mouseleave', clearHoverFilter);
+  charts[id] = chart;
+}
+
+function renderMap() {
+  groupLayer.clearLayers();
+  flightLayers = [];
+  flights.forEach((f, idx) => {
+    const latlngs = f.positions.map(p => [p.latitude, p.longitude]);
+    if (latlngs.length < 2) return;
+    const color = COLORS[idx % COLORS.length];
+    const line = L.polyline(latlngs, { color, weight:2.7, opacity:0.88, className:'statsim-track-line' })
+      .bindTooltip(`${esc(f.fileName)}`, { sticky:true, direction:'top', opacity:0.96 })
+      .bindPopup(`<strong>${esc(f.title)}</strong><br>${esc(formatDateTime(f.depTime))}<br>${esc(durationText(f.durationMs))}<br>${esc(f.fileName)}`);
+    groupLayer.addLayer(line);
+    flightLayers.push({ key: flightKey(f), line, baseColor: color });
+  });
+  if (groupLayer.getLayers().length) {
+    mapHomeBounds = groupLayer.getBounds();
+    resetMapView();
+  }
+  updateMapStyles();
+}
+function renderCards() {
+  setText('totalFlights', flights.length.toLocaleString());
+  const totalMs = sum(flights.map(f => f.durationMs));
+  setText('totalTime', durationText(totalMs));
+  const topAircraft = countBy(flights.map(f => f.aircraftSimple))[0];
+  const topAirport = countBy(flights.flatMap(f => [f.depIcao, f.arrIcao].filter(x => x && !['FROM','TO'].includes(x))))[0];
+  const topCallsign = countBy(flights.map(f => f.callsign))[0];
+  const topRoute = countBy(flights.map(f => f.routeKey).filter(x => !x.includes('FROM') && !x.includes('TO')))[0];
+  setText('topAircraft', topAircraft ? `${topAircraft[0]} (${topAircraft[1]})` : '—');
+  setText('topAirport', topAirport ? `${topAirport[0]} (${topAirport[1]})` : '—');
+  setText('topCallsign', topCallsign ? `${topCallsign[0]} (${topCallsign[1]})` : '—');
+  setText('topRoute', topRoute ? `${topRoute[0]} (${topRoute[1]})` : '—');
+  const diversions = flights.filter(f => f.isDiverted === true || diversionStatusLabel(f) === 'Diverted / incomplete').length;
+  setText('totalDiversions', flights.length ? diversions.toLocaleString() : '—');
+  const goArounds = flights.filter(f => f.goAroundDetected === true).length;
+  setText('totalGoArounds', flights.length ? goArounds.toLocaleString() : '—');
+}
+function renderCharts() {
+  const aircraft = topEntries(countBy(flights.map(f => f.aircraftSimple)));
+  barChart('aircraftChart', aircraft.map(x => x[0]), aircraft.map(x => x[1]), 'Flights', {
+    title:'Aircraft', filters: aircraft.map(([key]) => setOfFlightsWhere(f => f.aircraftSimple === key))
+  });
+
+  const callsigns = topEntries(countBy(flights.map(f => f.callsign)));
+  barChart('callsignChart', callsigns.map(x => x[0]), callsigns.map(x => x[1]), 'Flights', {
+    title:'Callsign', filters: callsigns.map(([key]) => setOfFlightsWhere(f => f.callsign === key))
+  });
+
+  const routes = topEntries(countBy(flights.map(f => f.routeKey).filter(x => x && !x.includes('FROM') && !x.includes('TO'))));
+  barChart('routeChart', routes.map(x => x[0]), routes.map(x => x[1]), 'Flights', {
+    title:'Route', filters: routes.map(([key]) => setOfFlightsWhere(f => f.routeKey === key))
+  });
+
+  const diversionLabels = ['Flown as filed', 'Diverted / incomplete', 'Unknown airport elevation'];
+  const diversionVals = diversionLabels.map(label => flights.filter(f => diversionStatusLabel(f) === label).length);
+  barChart('diversionChart', diversionLabels, diversionVals, 'Flights', {
+    title:'Diversion status', filters: diversionLabels.map(label => setOfFlightsWhere(f => diversionStatusLabel(f) === label))
+  });
+
+  const goAroundLabels = ['No go-around', 'Go-around detected', 'Unknown airport elevation'];
+  const goAroundVals = goAroundLabels.map(label => flights.filter(f => goAroundStatusLabel(f) === label).length);
+  barChart('goAroundChart', goAroundLabels, goAroundVals, 'Flights', {
+    title:'Go-around status', filters: goAroundLabels.map(label => setOfFlightsWhere(f => goAroundStatusLabel(f) === label))
+  });
+
+  const airports = topEntries(countBy(flights.flatMap(f => [f.depIcao, f.arrIcao].filter(x => x && !['FROM','TO'].includes(x)))));
+  barChart('airportChart', airports.map(x => x[0]), airports.map(x => x[1]), 'Visits', {
+    title:'Airport total visits', filters: airports.map(([key]) => setOfFlightsWhere(f => f.depIcao === key || f.arrIcao === key))
+  });
+
+  const depAirports = topEntries(countBy(flights.map(f => f.depIcao).filter(x => x && x !== 'FROM')));
+  barChart('depAirportChart', depAirports.map(x => x[0]), depAirports.map(x => x[1]), 'Departures', {
+    title:'Departure airport', filters: depAirports.map(([key]) => setOfFlightsWhere(f => f.depIcao === key))
+  });
+
+  const arrAirports = topEntries(countBy(flights.map(f => f.arrIcao).filter(x => x && x !== 'TO')));
+  barChart('arrAirportChart', arrAirports.map(x => x[0]), arrAirports.map(x => x[1]), 'Arrivals', {
+    title:'Arrival airport', filters: arrAirports.map(([key]) => setOfFlightsWhere(f => f.arrIcao === key))
+  });
+
+  const DURATION_BIN_MINUTES = 30;
+  const DURATION_MAX_HOURS = 12;
+  const durationBins = [];
+  for (let minutes = 0; minutes < DURATION_MAX_HOURS * 60; minutes += DURATION_BIN_MINUTES) {
+    const startH = Math.floor(minutes / 60);
+    const startM = minutes % 60;
+    const end = minutes + DURATION_BIN_MINUTES;
+    const endH = Math.floor(end / 60);
+    const endM = end % 60;
+    const startLabel = startH ? `${startH}h${startM ? String(startM).padStart(2, '0') : ''}` : `${startM}m`;
+    const endLabel = endH ? `${endH}h${endM ? String(endM).padStart(2, '0') : ''}` : `${endM}m`;
+    durationBins.push(minutes === 0 ? `<${endLabel}` : `${startLabel}-${endLabel}`);
+  }
+  durationBins.push(`${DURATION_MAX_HOURS}h+`);
+  const durationVals = Array(durationBins.length).fill(0);
+  const durationBucket = f => {
+    const minutes = (f.durationMs || 0) / 60000;
+    if (!Number.isFinite(minutes) || minutes <= 0) return null;
+    const index = Math.floor(minutes / DURATION_BIN_MINUTES);
+    return Math.min(index, durationBins.length - 1);
+  };
+  for (const f of flights) { const b = durationBucket(f); if (b != null) durationVals[b]++; }
+  barChart('durationChart', durationBins, durationVals, 'Flights', {
+    autoSkip:true, title:'Duration', filters: durationBins.map((_, i) => setOfFlightsWhere(f => durationBucket(f) === i))
+  });
+
+  const flCounts = new Map();
+  const flLabelFor = f => {
+    if (!Number.isFinite(f.maxAlt) || f.maxAlt <= 0) return null;
+    const roundedFL = Math.round(f.maxAlt / 1000) * 10;
+    return 'FL' + String(roundedFL).padStart(3, '0');
+  };
+  for (const f of flights) { const label = flLabelFor(f); if (label) flCounts.set(label, (flCounts.get(label) || 0) + 1); }
+  const flEntries = [...flCounts.entries()].sort((a,b) => Number(a[0].slice(2)) - Number(b[0].slice(2)));
+  barChart('flightLevelChart', flEntries.map(x => x[0]), flEntries.map(x => x[1]), 'Flights', {
+    title:'Cruise / max altitude', filters: flEntries.map(([key]) => setOfFlightsWhere(f => flLabelFor(f) === key))
+  });
+
+  const hours = Array.from({length:24}, (_,i) => `${String(i).padStart(2,'0')}:00`);
+  const depHourVals = Array(24).fill(0); flights.forEach(f => { if (f.depTime) depHourVals[f.depTime.getUTCHours()]++; });
+  barChart('depHourChart', hours, depHourVals, 'Departures', {
+    autoSkip:true, title:'Departure hour', filters: hours.map((_, h) => setOfFlightsWhere(f => f.depTime && f.depTime.getUTCHours() === h))
+  });
+  const arrHourVals = Array(24).fill(0); flights.forEach(f => { if (f.arrTime) arrHourVals[f.arrTime.getUTCHours()]++; });
+  barChart('arrHourChart', hours, arrHourVals, 'Arrivals', {
+    autoSkip:true, title:'Arrival hour', filters: hours.map((_, h) => setOfFlightsWhere(f => f.arrTime && f.arrTime.getUTCHours() === h))
+  });
+
+  const weekdays = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+  const weekdayIndex = f => f.depTime ? (f.depTime.getUTCDay() + 6) % 7 : null;
+  const weekdayVals = Array(7).fill(0); flights.forEach(f => { const i = weekdayIndex(f); if (i != null) weekdayVals[i]++; });
+  barChart('weekdayChart', weekdays, weekdayVals, 'Flights', {
+    title:'Weekday', filters: weekdays.map((_, i) => setOfFlightsWhere(f => weekdayIndex(f) === i))
+  });
+
+  const yearEntries = [...countBy(flights.map(f => f.depTime ? String(f.depTime.getUTCFullYear()) : null))].sort((a,b) => Number(a[0]) - Number(b[0]));
+  barChart('yearChart', yearEntries.map(x => x[0]), yearEntries.map(x => x[1]), 'Flights', {
+    title:'Year', filters: yearEntries.map(([key]) => setOfFlightsWhere(f => f.depTime && String(f.depTime.getUTCFullYear()) === key))
+  });
+
+  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const monthVals = Array(12).fill(0); flights.forEach(f => { if (f.depTime) monthVals[f.depTime.getUTCMonth()]++; });
+  barChart('monthChart', months, monthVals, 'Flights', {
+    title:'Month', filters: months.map((_, i) => setOfFlightsWhere(f => f.depTime && f.depTime.getUTCMonth() === i))
+  });
+}
+function renderTable() {
+  const body = document.getElementById('flightRows');
+  if (!flights.length) { body.innerHTML = '<tr><td colspan="12">Drop JSON files to build the table.</td></tr>'; return; }
+  const sorted = [...flights].sort((a,b) => (a.depTime?.getTime() || 0) - (b.depTime?.getTime() || 0));
+  body.innerHTML = sorted.map(f => `<tr><td>${esc(formatDate(f.depTime))}</td><td>${esc(f.callsign)}</td><td>${esc(f.routeKey)}</td><td>${esc(f.aircraftSimple)}</td><td>${esc(durationText(f.durationMs))}</td><td>${f.maxAlt ? Math.round(f.maxAlt).toLocaleString() + ' ft' : '—'}</td><td title="${esc(f.diversionReason)}">${esc(diversionStatusLabel(f))}</td><td title="${esc(f.depIcao)} elev ${Number.isFinite(f.departureAirportElevationFt) ? Math.round(f.departureAirportElevationFt).toLocaleString() + ' ft' : 'unknown'}">${esc(f.departureStatus)}</td><td title="${esc(f.arrIcao)} elev ${Number.isFinite(f.arrivalAirportElevationFt) ? Math.round(f.arrivalAirportElevationFt).toLocaleString() + ' ft' : 'unknown'}">${esc(f.arrivalStatus)}</td><td>${esc(goAroundStatusLabel(f))}</td><td>${f.positions.length.toLocaleString()}</td><td>${esc(f.fileName)}</td></tr>`).join('');
+}
+function renderAll() { showError(''); renderCards(); renderMap(); renderCharts(); renderTable(); document.getElementById('status').innerHTML = `Loaded <strong>${flights.length.toLocaleString()}</strong> flight(s).`; }
+
+async function readJsonFile(file) { return JSON.parse(await file.text()); }
+async function loadFiles(fileList) {
+  showError('');
+  const allFiles = Array.from(fileList);
+  const csvFiles = allFiles.filter(f => f.name.toLowerCase() === AIRPORT_CSV_FILE_NAME || f.name.toLowerCase().endsWith('.csv'));
+  for (const csvFile of csvFiles) {
+    try {
+      parseAirportsCsvText(await csvFile.text(), csvFile.name);
+      airportDbReadyPromise = Promise.resolve(true);
+      break;
+    } catch (err) {
+      console.warn(`Could not read ${csvFile.name}:`, err);
+    }
+  }
+  if (!airportDbLoaded) await ensureAirportDbLoaded();
+
+  const files = allFiles.filter(f => f.name.toLowerCase().endsWith('.json'));
+  if (!files.length) { showError('No JSON files found.'); return; }
+  const loaded = [], errors = [];
+  for (const file of files) { try { loaded.push(extractFlight(await readJsonFile(file), file.name)); } catch (err) { errors.push(`${file.name}: ${err.message || err}`); } }
+  const seen = new Set();
+  flights = loaded.filter(f => { const key = f.id + '|' + f.fileName; if (seen.has(key)) return false; seen.add(key); return true; });
+  updateDiversionStatuses(flights);
+  activeFilterIds = null; activeFilterLabel = ''; hoverFilterIds = null; hoverFilterLabel = '';
+  renderAll();
+  if (errors.length) showError(`Some files could not be loaded:\n${errors.slice(0, 10).join('\n')}${errors.length > 10 ? '\n…' : ''}`);
+}
+async function getFilesFromEntry(entry) {
+  if (!entry) return [];
+  if (entry.isFile) return await new Promise(resolve => entry.file(file => resolve([file]), () => resolve([])));
+  if (entry.isDirectory) { const reader = entry.createReader(); const entries = []; let batch; do { batch = await new Promise(resolve => reader.readEntries(resolve, () => resolve([]))); entries.push(...batch); } while (batch.length); const nested = await Promise.all(entries.map(getFilesFromEntry)); return nested.flat(); }
+  return [];
+}
+async function getDroppedFiles(dataTransfer) {
+  const items = Array.from(dataTransfer.items || []);
+  if (items.length && items[0].webkitGetAsEntry) { const entries = items.map(item => item.webkitGetAsEntry()).filter(Boolean); const files = (await Promise.all(entries.map(getFilesFromEntry))).flat(); if (files.length) return files; }
+  return Array.from(dataTransfer.files || []);
+}
+function clearAll() { flights = []; flightLayers = []; groupLayer.clearLayers(); Object.keys(charts).forEach(destroyChart); activeFilterIds = null; activeFilterLabel = ''; hoverFilterIds = null; hoverFilterLabel = ''; renderCards(); renderTable(); updateFilterStatus(); document.getElementById('status').textContent = 'No flights loaded yet.'; setAirportStatus(airportDbStatusText); showError(''); }
+
+initMap();
+ensureAirportDbLoaded();
+const dz = document.getElementById('dropzone');
+dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
+dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+dz.addEventListener('drop', async e => { e.preventDefault(); dz.classList.remove('dragover'); loadFiles(await getDroppedFiles(e.dataTransfer)); });
+document.getElementById('fileInput').addEventListener('change', e => loadFiles(e.target.files));
+document.getElementById('clearBtn').addEventListener('click', clearAll);
+document.getElementById('resetFiltersBtn').addEventListener('click', resetMapFilters);
+</script>
+</body>
+</html>
