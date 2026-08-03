@@ -1,3 +1,13 @@
+
+> **Important for go-around and diversion detection!!!**
+>
+> Download `airports.csv` from:
+>
+> https://davidmegginson.github.io/ourairports-data/airports.csv
+>
+> Put `airports.csv` inside the VATSIM ID folder alongside the flight JSON files, then drop it into the bulk viewer together with the JSON files.
+
+
 # StatSim Offline Backup & Viewer
 
 Statsim only shows your flight data online for a limited time. This will help you keep a local backup of your flight data and analyze it later, even after StatSim has archived it.
@@ -25,14 +35,6 @@ python statsim_backup.py
 ```
 
 No extra Python packages are required, just download standard Python.
-
-> **Important for go-around and diversion detection**
->
-> Download `airports.csv` from:
->
-> https://davidmegginson.github.io/ourairports-data/airports.csv
->
-> Put `airports.csv` inside the VATSIM ID folder alongside the flight JSON files, then drop it into the bulk viewer together with the JSON files.
 
 
 Feel free to reach out to me via the email in my GitHub profile if you have any questions, bugs or suggestions!
